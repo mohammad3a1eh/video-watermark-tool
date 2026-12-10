@@ -1,5 +1,5 @@
 """Background workers package."""
 
-from workers.ffmpeg_worker import FFmpegWorker, Job, JobStatus
+from workers.ffmpeg_worker import BatchWorker, JobResult, JobSpec, MediaInspectWorker
 
-__all__ = ["FFmpegWorker", "Job", "JobStatus"]
+__all__ = ["BatchWorker", "JobResult", "JobSpec", "MediaInspectWorker"]

@@ -12,10 +12,13 @@ venv/
 build/
 dist/
 output/
+*.spec.bak
+
+# FFmpeg binaries (do not commit)
+ffmpeg/
 
 # Logs
-logs/*.log
-logs/*.log.*
+logs/
 
 # Local settings
 .settings.json

@@ -1,9 +1,4 @@
-# --- Runtime dependencies ----------------------------------------------
+# --- Runtime dependencies -------------------------------------------------
+# Tested with PySide6 6.x, Pillow 10+ on Python 3.12.
 PySide6>=6.6,<7.0
-
-# --- Build tooling ------------------------------------------------------
-pyinstaller>=6.0
-
-# --- Optional (recommended) -------------------------------------------------
-# Uncomment on Windows if you want to bundle FFmpeg automatically at build time.
-# ffmpeg-python==0.2.0
+Pillow>=10.0

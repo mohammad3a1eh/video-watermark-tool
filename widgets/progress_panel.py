@@ -1,134 +1,134 @@
-"""Progress panel: percentage, stage, ETA, current speed and fps.
-
-Also hosts the run/cancel buttons and the log output panel as a tabbed
-section, keeping the main window layout manageable.
-"""
+"""Progress bars, live statistics and the colour-coded log."""
 
 from __future__ import annotations
 
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from core import AppSettings
 from core.utils import format_duration
-from widgets.log_panel import LogPanel
+
+_COLORS = {
+    "info": "#cbd5e1",
+    "command": "#60a5fa",
+    "success": "#4ade80",
+    "warning": "#facc15",
+    "error": "#f87171",
+}
 
 
-class ProgressPanel(QFrame):
-    """Displays live encoding statistics and the run/cancel controls."""
+class ProgressPanel(QGroupBox):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("Progress", parent)
+        v = QVBoxLayout(self)
 
-    def __init__(self, settings: AppSettings, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._settings = settings
-        self._current_time = 0.0
-        self._total_duration = 0.0
+        self.batch_label = QLabel("No job running.", self)
+        self.batch_label.setObjectName("counter")
+        v.addWidget(self.batch_label)
 
-        root = QVBoxLayout(self)
-        root.setSpacing(10)
+        self.batch_bar = QProgressBar(self)
+        self.batch_bar.setRange(0, 1000)
+        self.batch_bar.setValue(0)
+        self.batch_bar.setFormat("All videos: %p %")
+        v.addWidget(self.batch_bar)
 
-        # --- Stats grid -------------------------------------------------
-        stats_box = QGroupBox("Processing Status", self)
-        stats_layout = QVBoxLayout(stats_box)
-        stats_layout.setSpacing(8)
+        self.job_label = QLabel("", self)
+        self.job_label.setObjectName("hint")
+        v.addWidget(self.job_label)
 
-        self.progress_bar = QProgressBar(stats_box)
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setTextVisible(True)
-        stats_layout.addWidget(self.progress_bar)
+        self.job_bar = QProgressBar(self)
+        self.job_bar.setRange(0, 1000)
+        self.job_bar.setValue(0)
+        self.job_bar.setFormat("Current video: %p %")
+        v.addWidget(self.job_bar)
 
-        self.status_label = QLabel("Ready", stats_box)
-        stats_layout.addWidget(self.status_label)
+        grid = QGridLayout()
+        self._stats: dict[str, QLabel] = {}
+        for col, name in enumerate(("Stage", "Done so far", "Remaining", "Speed", "FPS")):
+            caption = QLabel(name, self)
+            caption.setObjectName("hint")
+            value = QLabel("--", self)
+            value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            font = QFont()
+            font.setBold(True)
+            value.setFont(font)
+            grid.addWidget(caption, 0, col, Qt.AlignmentFlag.AlignCenter)
+            grid.addWidget(value, 1, col)
+            self._stats[name] = value
+        v.addLayout(grid)
 
-        stats_row = QHBoxLayout()
-        stats_row.addWidget(self._stat_widget("Stage", "stage", stats_box))
-        stats_row.addWidget(self._stat_widget("Elapsed", "elapsed", stats_box))
-        stats_row.addWidget(self._stat_widget("Remaining (ETA)", "eta", stats_box))
-        stats_row.addWidget(self._stat_widget("Speed", "speed", stats_box))
-        stats_row.addWidget(self._stat_widget("FPS", "fps", stats_box))
-        stats_layout.addLayout(stats_row)
-        root.addWidget(stats_box)
+        self.log = QPlainTextEdit(self)
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(3000)
+        mono = QFont()
+        mono.setFamilies(["Consolas", "DejaVu Sans Mono", "Menlo", "monospace"])
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        mono.setPointSize(9)
+        self.log.setFont(mono)
+        self.log.setMinimumHeight(60)
+        self.log.setMaximumHeight(110)
+        v.addWidget(self.log, 1)
 
-        # --- Controls ----------------------------------------------------
-        controls = QHBoxLayout()
-        self.run_button = QPushButton("Start Processing", self)
-        self.run_button.setObjectName("primaryButton")
-        self.run_button.setMinimumHeight(40)
-        self.cancel_button = QPushButton("Cancel", self)
-        self.cancel_button.setMinimumHeight(40)
-        self.cancel_button.setEnabled(False)
-        controls.addWidget(self.run_button)
-        controls.addWidget(self.cancel_button)
-        root.addLayout(controls)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.clear_log_button = QPushButton("Clear Log", self)
+        self.clear_log_button.clicked.connect(self.log.clear)
+        row.addWidget(self.clear_log_button)
+        v.addLayout(row)
 
-        # --- Log output ---------------------------------------------------
-        self.log_panel = LogPanel(self)
-        root.addWidget(self.log_panel, stretch=1)
-        self.log_panel.hide()
+    # ----------------------------------------------------------- stats --
+    def reset(self, total_jobs: int) -> None:
+        self.batch_bar.setValue(0)
+        self.job_bar.setValue(0)
+        self.batch_label.setText(f"Starting {total_jobs} video(s)...")
+        self.job_label.setText("")
+        for label in self._stats.values():
+            label.setText("--")
 
-    # ------------------------------------------------------------------
-    # Stats helpers
-    # ------------------------------------------------------------------
-    def _stat_widget(self, label: str, name: str, parent: QWidget) -> QWidget:
-        from PySide6.QtCore import Qt
+    def set_job(self, index: int, total: int, name: str) -> None:
+        self.batch_label.setText(f"Video {index} of {total}")
+        self.job_label.setText(name)
+        self.job_bar.setValue(0)
+        self._stats["Stage"].setText("Encoding")
 
-        box = QGroupBox(label, parent)
-        layout = QVBoxLayout(box)
-        layout.setContentsMargins(6, 6, 6, 6)
-        value = QLabel("--")
-        value.setObjectName(f"stat_{name}")
-        value.setAlignment(Qt.AlignCenter)
-        layout.addWidget(value)
-        return box
+    def set_job_progress(self, percent: float, out_time: float, total: float, fps: str, speed: str) -> None:
+        self.job_bar.setValue(int(percent * 10))
+        self._stats["Done so far"].setText(format_duration(out_time))
+        self._stats["Speed"].setText(speed or "--")
+        try:
+            self._stats["FPS"].setText(f"{float(fps):.0f}" if float(fps) else "--")
+        except ValueError:
+            self._stats["FPS"].setText("--")
 
-    def set_stat(self, name: str, text: str) -> None:
-        label = self.findChild(QLabel, f"stat_{name}")
-        if label is not None:
-            label.setText(text)
+    def set_eta(self, seconds: int) -> None:
+        self._stats["Remaining"].setText(format_duration(seconds) if seconds else "--")
 
-    def update_progress(
-        self,
-        percent: float,
-        stage: str,
-        current_time: float,
-        fps: float,
-        elapsed: float,
-        eta: int,
-        speed: str,
-        total_duration: float,
-    ) -> None:
-        """Apply a full progress update."""
-        self._current_time = current_time
-        self._total_duration = total_duration
-        self.progress_bar.setValue(int(percent))
-        self.status_label.setText(
-            f"{stage}  •  {format_duration(current_time)} / {format_duration(total_duration)}"
-        )
-        self.set_stat("stage", stage or "--")
-        self.set_stat("elapsed", format_duration(elapsed))
-        self.set_stat("eta", format_duration(eta))
-        self.set_stat("speed", speed or "--")
-        self.set_stat("fps", f"{fps:.1f}" if fps else "--")
+    def set_batch_done(self, done: int, total: int) -> None:
+        if total:
+            self.batch_bar.setValue(int(done / total * 1000))
 
-    def set_busy(self, busy: bool) -> None:
-        """Enable/disable the control buttons while processing."""
-        self.run_button.setEnabled(not busy)
-        self.cancel_button.setEnabled(busy)
+    def set_finished(self, text: str) -> None:
+        self.batch_label.setText(text)
+        self.job_label.setText("")
+        self._stats["Stage"].setText("Idle")
+        self._stats["Remaining"].setText("--")
 
-    def reset(self, total_duration: float | None = None) -> None:
-        """Reset the panel and optionally set the expected output duration."""
-        self.progress_bar.setValue(0)
-        self.status_label.setText("Ready")
-        self.set_stat("stage", "--")
-        self.set_stat("elapsed", "--")
-        self.set_stat("eta", "--")
-        self.set_stat("speed", "--")
-        self.set_stat("fps", "--")
+    # ------------------------------------------------------------- log --
+    def write(self, text: str, kind: str = "info") -> None:
+        fmt = QTextCharFormat()
+        fmt.setForeground(QColor(_COLORS.get(kind, _COLORS["info"])))
+        self.log.setCurrentCharFormat(fmt)
+        self.log.appendPlainText(text)
+        cursor = self.log.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.log.setTextCursor(cursor)

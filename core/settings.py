@@ -1,188 +1,136 @@
-"""Application settings with automatic JSON persistence.
+"""Settings persisted as JSON in the user's settings folder.
 
-Settings are stored in a ``.video_creator_pro`` folder located in the user's
-home directory and are restored automatically on every startup.
+Every value is type-checked and clamped when loaded, so a damaged or
+hand-edited file falls back to defaults instead of breaking the app.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
 
-# ---------------------------------------------------------------------------
-# Constants
-# ---------------------------------------------------------------------------
-APP_NAME = "Video Creator Pro"
-ORG_NAME = "VideoCreatorPro"
+from core.paths import SETTINGS_FILE
 
-SETTINGS_DIR = Path.home() / ".video_creator_pro"
-SETTINGS_FILE = SETTINGS_DIR / "settings.json"
-
-VIDEO_EXTENSIONS: tuple[str, ...] = (".mp4", ".mov", ".avi", ".mkv", ".webm")
-WATERMARK_EXTENSIONS: tuple[str, ...] = (".png",)
-
-POSITIONS: tuple[str, ...] = (
-    "Bottom Right",
-    "Bottom Left",
-    "Top Right",
-    "Top Left",
-    "Center",
-)
-
-RESOLUTIONS: tuple[str, ...] = ("Original", "720p", "1080p", "1440p", "4K")
-
-#: Minimum window size (width, height).
-MIN_WINDOW_SIZE: tuple[int, int] = (1400, 900)
-
-#: Window title.
-WINDOW_TITLE = "Video Creator Pro"
-
-
-@dataclass
-class WatermarkSettings:
-    """Watermark appearance configuration."""
-
-    position: str = "Bottom Right"
-    margin: int = 20
-    scale: int = 20  # percentage 10..100
-    opacity: int = 80  # percentage 0..100
-
-
-@dataclass
-class OutputSettings:
-    """Output encoding configuration."""
-
-    quality: str = "Medium"  # High | Medium | Small Size
-    resolution: str = "Original"
-    custom_filename: str = ""
-    auto_filename: bool = True
-    output_dir: str = ""
+POSITIONS = ("Bottom Right", "Bottom Left", "Top Right", "Top Left", "Center")
+WM_MODES = ("fixed", "random")
+QUALITIES = ("High", "Medium", "Small Size")
+RESOLUTIONS = ("Original", "720p", "1080p", "1440p", "4K")
+NAMING = ("auto", "custom")
 
 
 @dataclass
 class AppSettings:
-    """Root settings dataclass persisted to JSON."""
-
     theme: str = "dark"
-    watermark: WatermarkSettings = field(default_factory=WatermarkSettings)
-    output: OutputSettings = field(default_factory=OutputSettings)
-    last_main_video: str = ""
-    last_teaser_video: str = ""
-    last_watermark_image: str = ""
 
-    # ------------------------------------------------------------------
-    # Persistence helpers
-    # ------------------------------------------------------------------
+    # watermark
+    watermark_path: str = ""
+    wm_mode: str = "fixed"           # fixed | random
+    wm_position: str = "Bottom Right"
+    wm_margin: int = 20              # px, 0..200
+    wm_scale: int = 20               # % of main width, 5..100
+    wm_opacity: int = 80             # %, 5..100
+    wm_interval: float = 5.0         # seconds between random moves, 1..600
+
+    # intro / outro (video or image)
+    intro_path: str = ""
+    intro_duration: float = 3.0      # seconds, used when the intro is an image
+    outro_path: str = ""
+    outro_duration: float = 3.0
+
+    # output
+    quality: str = "Medium"
+    resolution: str = "Original"
+    naming: str = "auto"             # auto -> "<name>_final.mp4"; custom -> pattern
+    custom_name: str = "video_final"
+    output_dir: str = ""             # empty = same folder as each main video
+
+    # last main-video list (restored on start)
+    last_videos: list[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.last_videos is None:
+            self.last_videos = []
+
+    # -------------------------------------------------------------- io --
     def to_dict(self) -> dict[str, Any]:
-        """Convert the settings tree into a plain dictionary."""
         return asdict(self)
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "AppSettings":
-        """Rebuild an ``AppSettings`` instance from a dictionary.
-
-        Unknown keys and malformed values are silently ignored, falling back
-        to the dataclass defaults.
-        """
-        settings = cls()
-        _apply_nested(cls, settings, data)
-
-        # Validate enum-like fields.
-        if settings.watermark.position not in POSITIONS:
-            settings.watermark.position = WatermarkSettings().position
-        if settings.output.quality not in ("High", "Medium", "Small Size"):
-            settings.output.quality = OutputSettings().quality
-        if settings.output.resolution not in RESOLUTIONS:
-            settings.output.resolution = OutputSettings().resolution
-        settings.watermark.margin = _clamp(settings.watermark.margin, 0, 100)
-        settings.watermark.scale = _clamp(settings.watermark.scale, 10, 100)
-        settings.watermark.opacity = _clamp(settings.watermark.opacity, 0, 100)
-        return settings
-
-    # ------------------------------------------------------------------
-    # File I/O
-    # ------------------------------------------------------------------
     def save(self, path: Path | str = SETTINGS_FILE) -> None:
-        """Persist settings to disk as pretty-printed JSON."""
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            with path.open("w", encoding="utf-8") as handle:
-                json.dump(self.to_dict(), handle, indent=2, ensure_ascii=False)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, path)
         except OSError:
-            # Non-fatal: application keeps working without persistence.
-            return
+            pass  # persistence is optional
 
     @classmethod
     def load(cls, path: Path | str = SETTINGS_FILE) -> "AppSettings":
-        """Load settings from disk, returning defaults when unavailable."""
         path = Path(path)
-        if not path.is_file():
-            return cls()
         try:
-            with path.open("r", encoding="utf-8") as handle:
-                data = json.load(handle)
-        except (OSError, json.JSONDecodeError):
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
             return cls()
-        if not isinstance(data, dict):
-            return cls()
-        return cls.from_dict(data)
+        return cls.from_dict(data if isinstance(data, dict) else {})
 
-    # ------------------------------------------------------------------
-    # Path helpers
-    # ------------------------------------------------------------------
-    @property
-    def output_directory(self) -> Path:
-        """Directory used to store the final output file."""
-        if self.output.output_dir:
-            directory = Path(self.output.output_dir)
-            if directory.is_dir():
-                return directory
-            # The configured folder may not exist yet; the worker creates it.
-            return directory
-        if self.last_main_video:
-            main = Path(self.last_main_video)
-            if main.parent.is_dir():
-                return main.parent
-        return Path.home()
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-def _apply_nested(cls: type, target: Any, data: dict[str, Any]) -> None:
-    """Populate dataclass ``target`` from ``data``, recursing into fields."""
-    for f in fields(cls):
-        if f.name not in data:
-            continue
-        value = data[f.name]
-        field_type = f.type
-        nested_cls = _resolve_dataclass(field_type)
-        if nested_cls is not None and isinstance(value, dict):
-            nested = nested_cls()
-            _apply_nested(nested_cls, nested, value)
-            setattr(target, f.name, nested)
-        elif isinstance(value, (str, int, float, bool, list)) or value is None:
-            setattr(target, f.name, value)
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "AppSettings":
+        defaults = cls()
+        values: dict[str, Any] = {}
+        for f in fields(cls):
+            default = getattr(defaults, f.name)
+            if f.name not in data:
+                continue
+            values[f.name] = _coerce(data[f.name], default)
+        settings = cls(**values)
+        if settings.wm_position not in POSITIONS:
+            settings.wm_position = defaults.wm_position
+        if settings.wm_mode not in WM_MODES:
+            settings.wm_mode = defaults.wm_mode
+        if settings.quality not in QUALITIES:
+            settings.quality = defaults.quality
+        if settings.resolution not in RESOLUTIONS:
+            settings.resolution = defaults.resolution
+        if settings.naming not in NAMING:
+            settings.naming = defaults.naming
+        if settings.theme not in ("dark", "light"):
+            settings.theme = defaults.theme
+        settings.wm_margin = _clamp(settings.wm_margin, 0, 200)
+        settings.wm_scale = _clamp(settings.wm_scale, 5, 100)
+        settings.wm_opacity = _clamp(settings.wm_opacity, 5, 100)
+        settings.wm_interval = _clampf(settings.wm_interval, 1.0, 600.0)
+        settings.intro_duration = _clampf(settings.intro_duration, 0.5, 600.0)
+        settings.outro_duration = _clampf(settings.outro_duration, 0.5, 600.0)
+        settings.last_videos = [str(p) for p in (settings.last_videos or []) if isinstance(p, str)]
+        return settings
 
 
-def _resolve_dataclass(annotation: str) -> type | None:
-    """Resolve a dataclass from a string annotation or return ``None``."""
-    # Support both ``WatermarkSettings`` and ``"WatermarkSettings"``.
-    name = annotation.strip().strip("\"'").split("[")[0].split(".")[-1]
-    for candidate in (WatermarkSettings, OutputSettings, AppSettings):
-        if candidate.__name__ == name:
-            return candidate
-    return None
-
-
-def _clamp(value: int, minimum: int, maximum: int) -> int:
-    """Clamp ``value`` to the inclusive ``[minimum, maximum]`` range."""
+def _coerce(value: Any, default: Any) -> Any:
     try:
-        value = int(value)
+        if isinstance(default, bool):
+            if isinstance(value, str):
+                return value.strip().lower() in ("1", "true", "yes", "on")
+            return bool(value)
+        if isinstance(default, int):
+            return int(float(value))
+        if isinstance(default, float):
+            return float(value)
+        if isinstance(default, str):
+            return str(value)
+        if isinstance(default, list):
+            return list(value) if isinstance(value, list) else default
     except (TypeError, ValueError):
-        return minimum
-    return max(minimum, min(maximum, value))
+        pass
+    return default
+
+
+def _clamp(value: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, int(value)))
+
+
+def _clampf(value: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(value)))

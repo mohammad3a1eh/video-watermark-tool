@@ -1,6 +1,1 @@
-"""Core package: settings, logging, utilities and FFmpeg management."""
-
-from core.settings import AppSettings
-from core.ffmpeg_manager import FFmpegManager
-
-__all__ = ["AppSettings", "FFmpegManager"]
+"""Core package: settings, logging, paths, utilities and the FFmpeg manager (no Qt)."""

@@ -1,0 +1,3 @@
+# Build tooling (PyInstaller). Install after requirements.txt.
+-r requirements.txt
+pyinstaller>=6.0

@@ -1,60 +1,44 @@
 #!/usr/bin/env bash
-# ============================================================
-#  Video Creator Pro - Linux setup script
-#  Creates (or reuses) the virtual environment and installs
-#  all Python dependencies.
-# ============================================================
+# Video Creator Pro - Linux setup: creates (or reuses) .venv and installs requirements.
 set -euo pipefail
-
 cd "$(dirname "$0")/.."
 
-echo
-echo " =========================================="
-echo "  Video Creator Pro  -  Setup (Linux)"
-echo " =========================================="
-echo
+echo "=========================================="
+echo " Video Creator Pro - setup (Linux)"
+echo "=========================================="
 
-# --- Locate a suitable Python interpreter -------------------------------
 PYTHON=""
-for candidate in python3.13 python3.12 python3.11 python3; do
+for candidate in python3.13 python3.12 python3; do
     if command -v "$candidate" >/dev/null 2>&1; then
-        PYTHON="$candidate"
-        break
+        if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
+            PYTHON="$candidate"; break
+        fi
     fi
 done
-
 if [ -z "$PYTHON" ]; then
-    echo "[ERROR] Python was not found."
-    echo "Install Python 3.12+ via your package manager, e.g.:"
-    echo "    sudo apt install python3 python3-venv"
+    echo "[ERROR] Python 3.10 or newer was not found."
+    echo "        Debian/Ubuntu: sudo apt install python3 python3-venv"
     exit 1
 fi
+echo "[INFO] Using $($PYTHON --version)"
 
-echo "[INFO] Using Python: $($PYTHON --version 2>&1)"
+if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+    echo "[WARN] FFmpeg/FFprobe were not found on PATH."
+    echo "       Debian/Ubuntu: sudo apt install ffmpeg"
+    echo "       Fedora:        sudo dnf install ffmpeg"
+    echo "       Arch:          sudo pacman -S ffmpeg"
+fi
 
-# --- Create the virtual environment --------------------------------------
 if [ -x ".venv/bin/python" ]; then
-    echo "[INFO] Virtual environment found - reusing it."
+    echo "[INFO] Existing .venv found - reusing it."
 else
-    echo "[INFO] Creating virtual environment '.venv' ..."
+    echo "[INFO] Creating .venv ..."
     "$PYTHON" -m venv .venv
 fi
 
-VENV_PY=".venv/bin/python"
-
-echo "[INFO] Upgrading pip ..."
-"$VENV_PY" -m pip install --upgrade pip
-
-echo "[INFO] Installing requirements ..."
-"$VENV_PY" -m pip install -r requirements.txt
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements.txt
 
 echo
-echo " =========================================="
-echo "  Setup complete!"
-echo
-echo "  Run the application with:"
-echo "      .venv/bin/python main.py"
-echo "  Build a release with:"
-echo "      scripts/build_linux.sh"
-echo " =========================================="
-echo
+echo "Setup complete. Run the program with:  .venv/bin/python main.py"
+echo "Build a standalone program with:       scripts/build_linux.sh"

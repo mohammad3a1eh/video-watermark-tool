@@ -1,8 +1,8 @@
-"""Video Creator Pro — application entry point.
+#!/usr/bin/env python3
+"""Video Creator Pro - entry point.
 
-Launches the PySide6 application, configures logging and shows the main
-window. Uses: ``python main.py`` (inside the virtualenv) or the generated
-build scripts to produce a standalone executable.
+    python main.py             start the application
+    python main.py --selftest  run the engine checks (no window, exit code 0 = OK)
 """
 
 from __future__ import annotations
@@ -10,43 +10,34 @@ from __future__ import annotations
 import os
 import sys
 
-from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
-
-from core.logger import setup_logger
-from core.settings import APP_NAME, ORG_NAME, SETTINGS_DIR, WINDOW_TITLE
-
-log = setup_logger()
-
-
-def resource_path(*parts: str) -> str:
-    """Resolve a bundled resource path inside PyInstaller archives."""
-    if getattr(sys, "frozen", False):  # PyInstaller bundle
-        base = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
-    else:
-        base = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(base, *parts)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def main() -> int:
-    """Application entry point. Returns the Qt event-loop exit code."""
-    log.info("========================================")
-    log.info("Starting %s", APP_NAME)
-    log.info("Settings directory: %s", SETTINGS_DIR)
+    if "--selftest" in sys.argv:
+        from core.selftest import run
+        return run()
 
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QApplication
+
+    from core.logger import setup_logger
+    from core.paths import APP_NAME, APP_VERSION, ORG_NAME, WINDOW_TITLE
+    from core.ffmpeg_manager import FFmpegManager
+    from ui.main_window import VideoEditorWindow
+
+    setup_logger()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setOrganizationName(ORG_NAME)
     app.setApplicationDisplayName(WINDOW_TITLE)
-    app.setQuitOnLastWindowClosed(True)
+    app.setApplicationVersion(APP_VERSION)
+    app.setOrganizationName(ORG_NAME)
+    icon = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__))),
+                        "resources", "icon.png")
+    if os.path.isfile(icon):
+        app.setWindowIcon(QIcon(icon))
 
-    icon_path = resource_path("resources", "icon.png")
-    if os.path.isfile(icon_path):
-        app.setWindowIcon(QIcon(icon_path))
-
-    from ui.main_window import MainWindow
-
-    window = MainWindow()
+    window = VideoEditorWindow(FFmpegManager())
     window.show()
     return app.exec()
 
