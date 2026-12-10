@@ -134,6 +134,8 @@ resources/                  application icon
 scripts/                    setup, run and build scripts for Windows and Linux
 ```
 
+This version (2.0.0) was written with the assistant Claude Haiku 5.5 (by Anthropic). It adds intro/outro support (video or image), fixed and random watermark placement, batch processing, previews, and a rewritten FFmpeg pipeline.
+
 ## License
 
 MIT. FFmpeg and Qt remain under their own licenses.
